@@ -4,12 +4,17 @@
 <title>OrbitEscrow — milestone escrow on Stellar</title>
 <style>body{font-family:system-ui;max-width:760px;margin:40px auto;padding:0 16px;background:#0b1020;color:#e8ecf8}
 .card{background:#141b33;border:1px solid #26315c;border-radius:14px;padding:20px;margin:16px 0}
-input{width:100%;padding:10px;border-radius:8px;border:1px solid #26315c;background:#0b1020;color:#e8ecf8;box-sizing:border-box}
-button{background:#5b8cff;color:#fff;border:0;padding:10px 18px;border-radius:8px;cursor:pointer}
-.m{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #26315c}
+input{width:100%;padding:10px;border-radius:8px;border:1px solid #26315c;background:#0b1020;color:#e8ecf8;box-sizing:border-box;margin:4px 0 12px}
+button{background:#5b8cff;color:#fff;border:0;padding:10px 18px;border-radius:8px;cursor:pointer;margin:2px 4px 2px 0}
+button:disabled{background:#33406e;cursor:not-allowed}
+button.ghost{background:#26315c}
+.m{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #26315c;flex-wrap:wrap}
 code{color:#9fc1ff;word-break:break-all}
 a{color:#9fc1ff}
-.small{color:#aab4d4;font-size:.9em}</style></head>
+.small{color:#aab4d4;font-size:.9em}
+label{font-size:.9em;color:#aab4d4}
+#log{white-space:pre-wrap;font-size:.9em}
+.err{color:#ff9c9c}.ok{color:#9fe8b1}</style></head>
 <body>
 <h1>🛰️ OrbitEscrow</h1>
 <p>Milestone escrow for freelance work, enforced by a Soroban smart contract on Stellar.
@@ -18,7 +23,35 @@ a neutral arbiter resolves disputes, and the freelancer can claim after the dead
 if the client goes silent. No platform holds the money.</p>
 
 <div class="card">
-<h3>Live escrow on Stellar testnet</h3>
+<h3>1 · Connect Freighter (Stellar testnet)</h3>
+<p><button id="connect">Connect Freighter wallet</button>
+<span id="wallet" class="small">Not connected. Testnet only — no real money.
+Get the wallet at <a href="https://www.freighter.app/" target="_blank" rel="noopener">freighter.app</a>,
+switch it to <b>Test Net</b>, and fund it via
+<a href="https://friendbot.stellar.org" target="_blank" rel="noopener">friendbot</a>.</span></p>
+</div>
+
+<div class="card">
+<h3>2 · Create a new escrow (you are the client)</h3>
+<label>Freelancer address (G…)</label>
+<input id="freelancer" placeholder="GBOLEMYVMKTIDQ7PUHUOMJ4GO5OTF2DZZNMAKTYOVYK5U35MGTQCNC4X">
+<label>Arbiter address (G…)</label>
+<input id="arbiter" placeholder="GCVTLZQHHV6ILOJI6D7MSM24IJ7NZFQCQKK7KE5KZUDMJI62WU3ADIYF">
+<label>Milestones in XLM, comma-separated (e.g. 2, 3, 5)</label>
+<input id="milestones" value="2, 3, 5">
+<label>Claim deadline (days from now — after this, the freelancer can claim
+pending milestones if you go silent)</label>
+<input id="days" type="number" value="7" min="1" max="365">
+<p><button id="create" disabled>Create + fund escrow</button></p>
+<p class="small">Deploys a fresh OrbitEscrow contract from the WASM already on
+testnet, initializes it with your milestones (native XLM), and locks the full
+budget — three Freighter signatures. The freelancer can verify the money is
+locked before starting work.</p>
+<div id="log"></div>
+</div>
+
+<div class="card">
+<h3>3 · Live escrow on Stellar testnet</h3>
 <label>Escrow contract ID (testnet)</label>
 <input id="cid" value="CBI2PODP5RS5HHIFDFB3RN4ZAMLSQ7H5RPOV3B4XVPUGV565ERBNNQNS">
 <p><button id="load">Load escrow state</button>
@@ -27,7 +60,9 @@ if the client goes silent. No platform holds the money.</p>
 <div id="out"><p class="small">Reading milestone state from Soroban RPC…</p></div>
 <p class="small">Demo escrow: 2 + 3 + 5 XLM. Milestone 1 released to the freelancer,
 milestone 2 disputed and refunded by the arbiter, milestone 3 still pending —
-all readable live from the contract above.</p>
+all readable live from the contract above. With a wallet connected, pending
+milestones show Release / Dispute / Claim actions and disputed ones show
+arbiter Resolve actions — the contract itself enforces who may call what.</p>
 </div>
 
 <div class="card"><h3>How it works</h3>
@@ -41,46 +76,219 @@ all readable live from the contract above.</p>
 <code>cd orbit-escrow &amp;&amp; npm install &amp;&amp; npm run demo</code></p>
 <p class="small">Creates + friendbot-funds 3 testnet accounts, deploys a fresh escrow,
 funds 2+3+5 XLM, releases milestone 1, disputes milestone 2, arbiter refunds it.
-Then <code>npm run serve</code> for this page at http://localhost:4321.</p></div>
+Then <code>npm run serve</code> for this page at http://localhost:4321.
+Contract unit tests: <code>cargo test -p orbit-escrow</code>.</p></div>
 
 <script type="module">
 const RPC = "https://soroban-testnet.stellar.org";
 // Public testnet account used only as the simulation source (read-only).
 const SIM_SOURCE = "GCRLPNSZIQLGMPA267FZOXMNIAV3THGG25IX6OEKKSSP5JZCICO6J6LR";
+// OrbitEscrow WASM already uploaded on testnet (sha256 of the release build).
+const WASM_HASH_HEX = "caee9d4137934dee885677291831a315ab79be78dcd2bde2118c1494359e5889";
 const STATES = ["⏳ pending", "✅ released", "🕐 claimed after deadline", "⚖️ disputed", "↩️ refunded"];
 const out = document.getElementById("out");
+const logEl = document.getElementById("log");
+let S = null, freighter = null, wallet = null;
 
+const hexToBytes = (h) => Uint8Array.from(h.match(/../g).map(b => parseInt(b, 16)));
+function log(msg, cls = "") {
+  logEl.innerHTML += `<div class="${cls}">${msg}</div>`;
+}
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement("script");
+    el.src = src; el.onload = resolve; el.onerror = reject;
+    document.head.appendChild(el);
+  });
+}
+async function sdk() {
+  if (S) return S;
+  try { // local bundle served by `npm run serve`
+    await loadScript("/vendor/stellar-sdk.min.js");
+    if (window.StellarSdk) return (S = window.StellarSdk);
+    throw new Error("no global");
+  } catch {
+    return (S = await import("https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17/+esm"));
+  }
+}
+async function freighterApi() {
+  if (freighter) return freighter;
+  try {
+    await loadScript("/vendor/freighter-api.min.js");
+    if (window.freighterApi) return (freighter = window.freighterApi);
+    throw new Error("no global");
+  } catch {
+    const m = await import("https://cdn.jsdelivr.net/npm/@stellar/freighter-api@4.1.0/+esm");
+    return (freighter = m.freighterApi || m.default);
+  }
+}
+
+// ---- wallet ----
+document.getElementById("connect").onclick = async () => {
+  const el = document.getElementById("wallet");
+  try {
+    const f = await freighterApi();
+    const conn = await f.isConnected();
+    if (!(conn?.isConnected ?? conn)) throw new Error("Freighter extension not detected");
+    const access = await f.requestAccess();
+    wallet = access?.address || access;
+    if (!wallet) throw new Error(access?.error || "access denied");
+    const net = await f.getNetwork().catch(() => null);
+    const netName = net?.network || net || "";
+    el.innerHTML = `Connected: <code>${wallet}</code>` +
+      (netName && !/test/i.test(netName)
+        ? ` <span class="err">— wallet is on "${netName}", switch Freighter to Test Net before signing.</span>`
+        : ` <span class="ok">(testnet)</span>`);
+    document.getElementById("create").disabled = false;
+    load();
+  } catch (e) {
+    el.innerHTML = `<span class="err">Connect failed: ${e.message}. ` +
+      `Install Freighter from <a href="https://www.freighter.app/" target="_blank" rel="noopener">freighter.app</a> and reload.</span>`;
+  }
+};
+
+// ---- signed contract call via Freighter ----
+async function sendSigned(op, label) {
+  const { rpc, TransactionBuilder, Networks } = await sdk();
+  const server = new rpc.Server(RPC);
+  const account = await server.getAccount(wallet);
+  let tx = new TransactionBuilder(account, { fee: "1000000", networkPassphrase: Networks.TESTNET })
+    .addOperation(op).setTimeout(120).build();
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(`${label} simulation: ${sim.error}`);
+  tx = rpc.assembleTransaction(tx, sim).build();
+  const f = await freighterApi();
+  const signed = await f.signTransaction(tx.toXDR(), {
+    networkPassphrase: Networks.TESTNET, address: wallet,
+  });
+  const signedXdr = signed?.signedTxXdr || signed;
+  if (!signedXdr || signed?.error) throw new Error(signed?.error || "signing rejected");
+  const sent = await server.sendTransaction(
+    TransactionBuilder.fromXDR(signedXdr, Networks.TESTNET));
+  if (sent.status === "ERROR") throw new Error(`${label}: ${JSON.stringify(sent.errorResult)}`);
+  let got;
+  for (let i = 0; i < 30; i++) {
+    got = await server.getTransaction(sent.hash);
+    if (got.status !== "NOT_FOUND") break;
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  if (got.status !== "SUCCESS") throw new Error(`${label} tx ${sent.hash}: ${got.status}`);
+  log(`${label}: <a target="_blank" rel="noopener" href="https://stellar.expert/explorer/testnet/tx/${sent.hash}">${sent.hash.slice(0, 12)}…</a> ✅`, "ok");
+  return got;
+}
+const invoke = async (cid, method, args) => {
+  const { Operation } = await sdk();
+  return Operation.invokeContractFunction({ contract: cid, function: method, args });
+};
+
+// ---- create escrow ----
+document.getElementById("create").onclick = async () => {
+  logEl.innerHTML = "";
+  try {
+    const { Address, Asset, Networks, Operation, StrKey, nativeToScVal, xdr, rpc } = await sdk();
+    const freelancer = document.getElementById("freelancer").value.trim();
+    const arbiter = document.getElementById("arbiter").value.trim();
+    for (const [name, v] of [["freelancer", freelancer], ["arbiter", arbiter]])
+      if (!StrKey.isValidEd25519PublicKey(v)) throw new Error(`${name} address is not a valid G… address`);
+    const amounts = document.getElementById("milestones").value.split(",")
+      .map(s => Number(s.trim())).filter(n => n > 0);
+    if (!amounts.length) throw new Error("enter at least one positive milestone amount");
+    const days = Math.min(365, Math.max(1, Number(document.getElementById("days").value) || 7));
+    const total = amounts.reduce((a, b) => a + b, 0);
+    log(`Deploying escrow: ${amounts.join(" + ")} = ${total} XLM, claim deadline ~${days} days…`);
+
+    const salt = crypto.getRandomValues(new Uint8Array(32));
+    const deploy = await sendSigned(Operation.createCustomContract({
+      address: new Address(wallet), wasmHash: hexToBytes(WASM_HASH_HEX), salt,
+    }), "deploy contract");
+    const cid = Address.fromScVal(deploy.returnValue).toString();
+    log(`Contract: <code>${cid}</code>`);
+
+    const server = new rpc.Server(RPC);
+    const latest = await server.getLatestLedger();
+    const deadline = latest.sequence + days * 17280; // ~5s ledgers
+    const addr = (p) => new Address(p).toScVal();
+    await sendSigned(await invoke(cid, "initialize", [
+      addr(wallet), addr(freelancer), addr(arbiter),
+      addr(Asset.native().contractId(Networks.TESTNET)),
+      xdr.ScVal.scvVec(amounts.map(a =>
+        nativeToScVal(BigInt(Math.round(a * 1e7)), { type: "i128" }))),
+      nativeToScVal(deadline, { type: "u32" }),
+    ]), "initialize milestones");
+    await sendSigned(await invoke(cid, "fund", []), `fund escrow (${total} XLM locked)`);
+    document.getElementById("cid").value = cid;
+    log(`Escrow live and funded. Share the contract ID with your freelancer.`, "ok");
+    load();
+  } catch (e) {
+    log(`Create failed: ${e.message}`, "err");
+  }
+};
+
+// ---- read state + milestone actions ----
 async function load() {
   const cid = document.getElementById("cid").value.trim();
   document.getElementById("explorer").href =
     `https://stellar.expert/explorer/testnet/contract/${cid}`;
   out.innerHTML = `<p class="small">Reading milestone state from Soroban RPC…</p>`;
   try {
-    const S = await import("https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17/+esm");
-    const server = new S.rpc.Server(RPC);
-    const account = await server.getAccount(SIM_SOURCE);
+    const { rpc, TransactionBuilder, Networks, Contract, scValToNative } = await sdk();
+    const server = new rpc.Server(RPC);
+    let account;
+    for (let i = 0; ; i++) {
+      try { account = await server.getAccount(SIM_SOURCE); break; }
+      catch (e) { if (i >= 3) throw e; await new Promise(r => setTimeout(r, 2000)); }
+    }
     const read = async (fn) => {
-      const tx = new S.TransactionBuilder(account, {
-        fee: "100", networkPassphrase: S.Networks.TESTNET,
-      }).addOperation(new S.Contract(cid).call(fn)).setTimeout(30).build();
+      const tx = new TransactionBuilder(account, {
+        fee: "100", networkPassphrase: Networks.TESTNET,
+      }).addOperation(new Contract(cid).call(fn)).setTimeout(30).build();
       const sim = await server.simulateTransaction(tx);
       if (!sim.result) throw new Error(fn + " simulation failed");
-      return S.scValToNative(sim.result.retval);
+      return scValToNative(sim.result.retval);
     };
     const [states, amounts, funded] = await Promise.all([
       read("milestone_states"), read("milestone_amounts"), read("is_funded"),
     ]);
-    const rows = states.map((s, i) =>
-      `<div class="m"><span>Milestone ${i + 1}</span>` +
-      `<span>${(Number(amounts[i]) / 1e7).toLocaleString()} XLM</span>` +
-      `<span>${STATES[s] ?? s}</span></div>`).join("");
+    const rows = states.map((s, i) => {
+      let actions = "";
+      if (wallet && s === 0) actions =
+        `<span><button data-act="release" data-i="${i}">Release</button>` +
+        `<button class="ghost" data-act="dispute" data-i="${i}">Dispute</button>` +
+        `<button class="ghost" data-act="claim_after_deadline" data-i="${i}">Claim</button></span>`;
+      if (wallet && s === 3) actions =
+        `<span><button data-act="resolve_f" data-i="${i}">Resolve → freelancer</button>` +
+        `<button class="ghost" data-act="resolve_c" data-i="${i}">Resolve → client</button></span>`;
+      return `<div class="m"><span>Milestone ${i + 1}</span>` +
+        `<span>${(Number(amounts[i]) / 1e7).toLocaleString()} XLM</span>` +
+        `<span>${STATES[s] ?? s}</span>${actions}</div>`;
+    }).join("");
     out.innerHTML =
       `<p>Contract: <code>${cid}</code><br>Funded: <b>${funded ? "yes — budget locked on-chain" : "no"}</b></p>` + rows;
+    out.querySelectorAll("button[data-act]").forEach(b => b.onclick = () => act(cid, b.dataset));
   } catch (e) {
     out.innerHTML =
       `<p>Contract: <code>${cid}</code></p>` +
       `<p class="small">Live state read failed (${e.message}). ` +
       `Use the Stellar Expert link above, or run <code>npm run demo</code> locally.</p>`;
+  }
+}
+async function act(cid, { act, i }) {
+  logEl.innerHTML = "";
+  try {
+    const { Address, nativeToScVal } = await sdk();
+    const idx = nativeToScVal(Number(i), { type: "u32" });
+    const args = {
+      release: [idx],
+      dispute: [idx, new Address(wallet).toScVal()],
+      claim_after_deadline: [idx],
+      resolve_f: [idx, nativeToScVal(true)],
+      resolve_c: [idx, nativeToScVal(false)],
+    }[act];
+    const method = act.startsWith("resolve") ? "resolve" : act;
+    await sendSigned(await invoke(cid, method, args), `${method} milestone ${Number(i) + 1}`);
+    load();
+  } catch (e) {
+    log(`${act} failed: ${e.message} (the contract enforces roles: client releases, freelancer claims, arbiter resolves)`, "err");
   }
 }
 document.getElementById("load").onclick = load;

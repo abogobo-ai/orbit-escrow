@@ -22,7 +22,11 @@ Demo escrow contract:
 A 2 + 3 + 5 XLM escrow already ran end-to-end on testnet: milestone 1 released
 to the freelancer, milestone 2 disputed and refunded by the arbiter, milestone 3
 still pending (states `[1, 4, 0]`, readable live via `milestone_states()`).
-The web demo (`npm run serve`) reads this state straight from Soroban RPC.
+The web app (`npm run serve`) reads this state straight from Soroban RPC,
+connects a **Freighter** wallet (testnet), and lets a client **create + fund a
+brand-new escrow** from the browser — deploy, initialize, and fund in three
+signatures — then release / dispute / claim / resolve milestones from the same
+page. The contract enforces who may call what.
 
 ## Contract
 
@@ -56,9 +60,16 @@ cargo test -p orbit-escrow
 npm install
 npm run demo
 
-# 3. web demo
+# 3. web app: connect Freighter (Test Net), create + fund your own escrow,
+#    release/dispute/claim/resolve milestones, read live state from RPC.
+#    SDK bundles are served locally from node_modules (CDN fallback).
 npm run serve   # http://localhost:4321
 ```
+
+Contract unit tests (4 tests: full flow, claim-after-deadline, arbiter
+resolve both ways, and guard rails — double-fund, bad index, stranger
+dispute, re-initialize, empty/non-positive milestones) run with
+`cargo test -p orbit-escrow`.
 
 Testnet keys created by the demo are saved to `.keys.json` (mode 600, gitignored).
 
@@ -71,7 +82,6 @@ withdrawal delays eat 5–20% of a gig.
 
 ## Roadmap
 
-- Freighter wallet connect + create-escrow form in the web app
 - USDC mainnet preset, milestone templates, email/Telegram notifications
 - Reputation receipts (released milestones as verifiable work history)
 

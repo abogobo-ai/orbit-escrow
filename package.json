@@ -1,1 +1,1 @@
-{"dependencies":{"@stellar/stellar-sdk":"^17.5.0"},"description":"Milestone escrow for freelance work on Stellar (Soroban)","name":"orbit-escrow","private":true,"scripts":{"demo":"node scripts/demo.mjs","serve":"node scripts/serve.mjs"},"type":"module","version":"0.1.0"}
+{"dependencies":{"@stellar/freighter-api":"^4.1.0","@stellar/stellar-sdk":"^17.5.0"},"description":"Milestone escrow for freelance work on Stellar (Soroban)","name":"orbit-escrow","private":true,"scripts":{"demo":"node scripts/demo.mjs","serve":"node scripts/serve.mjs"},"type":"module","version":"0.1.0"}

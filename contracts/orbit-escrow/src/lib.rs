@@ -267,19 +267,29 @@ impl OrbitEscrow {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::{testutils::Address as _, token::StellarAssetClient, Address, Env};
+    use soroban_sdk::{
+        testutils::{Address as _, Ledger as _},
+        token::StellarAssetClient,
+        Address, Env,
+    };
 
-    #[test]
-    fn escrow_flow() {
+    struct Setup {
+        env: Env,
+        client: Address,
+        freelancer: Address,
+        arbiter: Address,
+        token: Address,
+        id: Address,
+    }
+
+    fn setup(milestones: &[i128], deadline: u32) -> Setup {
         let env = Env::default();
         env.mock_all_auths();
         let client = Address::generate(&env);
         let freelancer = Address::generate(&env);
         let arbiter = Address::generate(&env);
-        let token_id = env.register_stellar_asset_contract_v2(client.clone());
-        let token = token_id.address();
-        StellarAssetClient::new(&env, &token).mint(&client, &1_000);
-
+        let token = env.register_stellar_asset_contract_v2(client.clone()).address();
+        StellarAssetClient::new(&env, &token).mint(&client, &10_000);
         let id = env.register(OrbitEscrow, ());
         let c = OrbitEscrowClient::new(&env, &id);
         c.initialize(
@@ -287,15 +297,101 @@ mod test {
             &freelancer,
             &arbiter,
             &token,
-            &Vec::from_array(&env, [400i128, 600]),
-            &100u32,
+            &Vec::from_slice(&env, milestones),
+            &deadline,
         );
+        Setup { env, client, freelancer, arbiter, token, id }
+    }
+
+    fn balance(s: &Setup, who: &Address) -> i128 {
+        token::Client::new(&s.env, &s.token).balance(who)
+    }
+
+    #[test]
+    fn escrow_flow() {
+        let s = setup(&[400, 600], 100);
+        let c = OrbitEscrowClient::new(&s.env, &s.id);
+        assert_eq!(c.total(), 1_000);
+        assert!(!c.is_funded());
         assert_eq!(c.fund(), 1_000);
+        assert!(c.is_funded());
         c.release(&0);
-        assert_eq!(token::Client::new(&env, &token).balance(&freelancer), 400);
-        c.dispute(&1, &client);
+        assert_eq!(balance(&s, &s.freelancer), 400);
+        c.dispute(&1, &s.client);
         c.resolve(&1, &false);
-        assert_eq!(token::Client::new(&env, &token).balance(&client), 600);
-        assert_eq!(c.milestone_states(), Vec::from_array(&env, [1u32, 4]));
+        assert_eq!(balance(&s, &s.client), 10_000 - 400);
+        assert_eq!(c.milestone_states(), Vec::from_array(&s.env, [1u32, 4]));
+        assert_eq!(c.milestone_amounts(), Vec::from_array(&s.env, [400i128, 600]));
+        assert_eq!(c.parties(), (s.client.clone(), s.freelancer.clone(), s.arbiter.clone()));
+    }
+
+    #[test]
+    fn claim_after_deadline_and_resolve_to_freelancer() {
+        let s = setup(&[300, 700], 100);
+        let c = OrbitEscrowClient::new(&s.env, &s.id);
+        c.fund();
+        // too early: deadline ledger 100 not reached
+        assert_eq!(c.try_claim_after_deadline(&0), Err(Ok(Error::DeadlineNotReached)));
+        // dispute milestone 1, arbiter pays the freelancer
+        c.dispute(&1, &s.freelancer);
+        c.resolve(&1, &true);
+        assert_eq!(balance(&s, &s.freelancer), 700);
+        // client goes silent: after the deadline the freelancer claims milestone 0
+        s.env.ledger().set_sequence_number(100);
+        c.claim_after_deadline(&0);
+        assert_eq!(balance(&s, &s.freelancer), 1_000);
+        assert_eq!(c.milestone_states(), Vec::from_array(&s.env, [2u32, 1]));
+    }
+
+    #[test]
+    fn guards() {
+        let s = setup(&[500], 100);
+        let c = OrbitEscrowClient::new(&s.env, &s.id);
+        // cannot pay out before funding
+        assert_eq!(c.try_release(&0), Err(Ok(Error::NotFunded)));
+        c.fund();
+        // cannot fund twice
+        assert_eq!(c.try_fund(), Err(Ok(Error::AlreadyFunded)));
+        // bad milestone index
+        assert_eq!(c.try_release(&9), Err(Ok(Error::BadMilestone)));
+        // stranger cannot dispute
+        let stranger = Address::generate(&s.env);
+        assert_eq!(c.try_dispute(&0, &stranger), Err(Ok(Error::BadState)));
+        // cannot resolve a milestone that is not disputed
+        assert_eq!(c.try_resolve(&0, &true), Err(Ok(Error::BadState)));
+        // cannot re-initialize
+        assert_eq!(
+            c.try_initialize(
+                &s.client, &s.freelancer, &s.arbiter, &s.token,
+                &Vec::from_array(&s.env, [1i128]), &100u32,
+            ),
+            Err(Ok(Error::AlreadyInitialized))
+        );
+        // released milestone cannot be released or disputed again
+        c.release(&0);
+        assert_eq!(c.try_release(&0), Err(Ok(Error::BadState)));
+        assert_eq!(c.try_dispute(&0, &s.client), Err(Ok(Error::BadState)));
+    }
+
+    #[test]
+    fn initialize_validation() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let a = Address::generate(&env);
+        let token = env.register_stellar_asset_contract_v2(a.clone()).address();
+        let id = env.register(OrbitEscrow, ());
+        let c = OrbitEscrowClient::new(&env, &id);
+        assert_eq!(
+            c.try_initialize(&a, &a, &a, &token, &Vec::new(&env), &100u32),
+            Err(Ok(Error::EmptyMilestones))
+        );
+        assert_eq!(
+            c.try_initialize(&a, &a, &a, &token, &Vec::from_array(&env, [0i128]), &100u32),
+            Err(Ok(Error::NonPositiveAmount))
+        );
+        assert_eq!(
+            c.try_initialize(&a, &a, &a, &token, &Vec::from_array(&env, [5i128, -1]), &100u32),
+            Err(Ok(Error::NonPositiveAmount))
+        );
     }
 }
