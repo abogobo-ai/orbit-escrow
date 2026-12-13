@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrbitEscrow — milestone escrow on Stellar</title>
+<style>body{font-family:system-ui;max-width:760px;margin:40px auto;padding:0 16px;background:#0b1020;color:#e8ecf8}
+.card{background:#141b33;border:1px solid #26315c;border-radius:14px;padding:20px;margin:16px 0}
+input{width:100%;padding:10px;border-radius:8px;border:1px solid #26315c;background:#0b1020;color:#e8ecf8;box-sizing:border-box}
+button{background:#5b8cff;color:#fff;border:0;padding:10px 18px;border-radius:8px;cursor:pointer}
+.m{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #26315c}
+code{color:#9fc1ff;word-break:break-all}
+a{color:#9fc1ff}
+.small{color:#aab4d4;font-size:.9em}</style></head>
+<body>
+<h1>🛰️ OrbitEscrow</h1>
+<p>Milestone escrow for freelance work, enforced by a Soroban smart contract on Stellar.
+The client locks the full budget in the contract, releases per finished milestone,
+a neutral arbiter resolves disputes, and the freelancer can claim after the deadline
+if the client goes silent. No platform holds the money.</p>
+
+<div class="card">
+<h3>Live escrow on Stellar testnet</h3>
+<label>Escrow contract ID (testnet)</label>
+<input id="cid" value="CBI2PODP5RS5HHIFDFB3RN4ZAMLSQ7H5RPOV3B4XVPUGV565ERBNNQNS">
+<p><button id="load">Load escrow state</button>
+<a id="explorer" target="_blank" rel="noopener"
+   href="https://stellar.expert/explorer/testnet/contract/CBI2PODP5RS5HHIFDFB3RN4ZAMLSQ7H5RPOV3B4XVPUGV565ERBNNQNS">View on Stellar Expert ↗</a></p>
+<div id="out"><p class="small">Reading milestone state from Soroban RPC…</p></div>
+<p class="small">Demo escrow: 2 + 3 + 5 XLM. Milestone 1 released to the freelancer,
+milestone 2 disputed and refunded by the arbiter, milestone 3 still pending —
+all readable live from the contract above.</p>
+</div>
+
+<div class="card"><h3>How it works</h3>
+<ol><li>Client + freelancer + arbiter agree milestones.</li>
+<li>Client funds the contract (full budget locked on-chain).</li>
+<li>Client releases each finished milestone — or disputes it.</li>
+<li>Arbiter resolves disputes; silent client → freelancer claims after deadline.</li></ol></div>
+
+<div class="card"><h3>Run the full demo yourself (testnet, no real money)</h3>
+<p><code>git clone https://github.com/abogobo-ai/orbit-escrow</code><br>
+<code>cd orbit-escrow &amp;&amp; npm install &amp;&amp; npm run demo</code></p>
+<p class="small">Creates + friendbot-funds 3 testnet accounts, deploys a fresh escrow,
+funds 2+3+5 XLM, releases milestone 1, disputes milestone 2, arbiter refunds it.
+Then <code>npm run serve</code> for this page at http://localhost:4321.</p></div>
+
+<script type="module">
+const RPC = "https://soroban-testnet.stellar.org";
+// Public testnet account used only as the simulation source (read-only).
+const SIM_SOURCE = "GCRLPNSZIQLGMPA267FZOXMNIAV3THGG25IX6OEKKSSP5JZCICO6J6LR";
+const STATES = ["⏳ pending", "✅ released", "🕐 claimed after deadline", "⚖️ disputed", "↩️ refunded"];
+const out = document.getElementById("out");
+
+async function load() {
+  const cid = document.getElementById("cid").value.trim();
+  document.getElementById("explorer").href =
+    `https://stellar.expert/explorer/testnet/contract/${cid}`;
+  out.innerHTML = `<p class="small">Reading milestone state from Soroban RPC…</p>`;
+  try {
+    const S = await import("https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17/+esm");
+    const server = new S.rpc.Server(RPC);
+    const account = await server.getAccount(SIM_SOURCE);
+    const read = async (fn) => {
+      const tx = new S.TransactionBuilder(account, {
+        fee: "100", networkPassphrase: S.Networks.TESTNET,
+      }).addOperation(new S.Contract(cid).call(fn)).setTimeout(30).build();
+      const sim = await server.simulateTransaction(tx);
+      if (!sim.result) throw new Error(fn + " simulation failed");
+      return S.scValToNative(sim.result.retval);
+    };
+    const [states, amounts, funded] = await Promise.all([
+      read("milestone_states"), read("milestone_amounts"), read("is_funded"),
+    ]);
+    const rows = states.map((s, i) =>
+      `<div class="m"><span>Milestone ${i + 1}</span>` +
+      `<span>${(Number(amounts[i]) / 1e7).toLocaleString()} XLM</span>` +
+      `<span>${STATES[s] ?? s}</span></div>`).join("");
+    out.innerHTML =
+      `<p>Contract: <code>${cid}</code><br>Funded: <b>${funded ? "yes — budget locked on-chain" : "no"}</b></p>` + rows;
+  } catch (e) {
+    out.innerHTML =
+      `<p>Contract: <code>${cid}</code></p>` +
+      `<p class="small">Live state read failed (${e.message}). ` +
+      `Use the Stellar Expert link above, or run <code>npm run demo</code> locally.</p>`;
+  }
+}
+document.getElementById("load").onclick = load;
+load();
+</script></body></html>
